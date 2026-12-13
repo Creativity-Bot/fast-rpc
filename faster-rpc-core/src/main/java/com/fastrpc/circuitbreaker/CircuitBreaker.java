@@ -1,16 +1,35 @@
 package com.fastrpc.circuitbreaker;
 
-import java.net.InetSocketAddress;
+import com.fastrpc.functions.CheckedSupplier;
+
 
 public interface CircuitBreaker {
 
+    static CheckedSupplier<?> decorateCheckedRunnable(CircuitBreaker circuitBreaker, CheckedSupplier<?> supplier) {
+        return () -> {
+            circuitBreaker.acquirePermission();
+            Object o = null;
+            try {
+                o = supplier.get();
+                circuitBreaker.onSuccess();
+            } catch (Exception exception) {
+                circuitBreaker.onError(exception);
+                throw exception;
+            }
+            return o;
+        };
+    }
 
-    boolean allowRequest(InetSocketAddress address);
+    void acquirePermission();
+    void releasePermission();
+    void onSuccess();
+    void onError(Exception e);
 
-    void update(InetSocketAddress address, boolean isSuccess, Permit permit);
 
-    Permit tryAcquire(InetSocketAddress address);
+    interface Metrics {
 
-    interface Permit{
+        float getFailureRate();
+
+        int getNumberOfFailedCalls();
     }
 }

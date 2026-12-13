@@ -1,3 +1,4 @@
+/*
 package com.fastrpc.circuitbreaker.impl;
 
 import com.fastrpc.circuitbreaker.CircuitBreaker;
@@ -11,10 +12,12 @@ import java.util.concurrent.TimeUnit;
 
 public final class CircuitBreakerImpl implements CircuitBreaker {
 
-    /*
+    */
+/*
     *  key: ip:port
     *  value: State
-    * */
+    * *//*
+
     private final Map<String, CountBasedSlidingWindow> circuitBreakers = new ConcurrentHashMap<>();
 
 
@@ -158,3 +161,4 @@ public final class CircuitBreakerImpl implements CircuitBreaker {
     }
 
 }
+*/

@@ -1,9 +1,12 @@
 package com.fastrpc.proxy;
 
 import com.fastrpc.circuitbreaker.CircuitBreaker;
+import com.fastrpc.circuitbreaker.CircuitBreakerStateMachine;
+import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import com.fastrpc.exception.ConnectException;
 import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
+import com.fastrpc.functions.CheckedSupplier;
 import com.fastrpc.loadbalancer.LoadBalancer;
 import com.fastrpc.transport.Transport;
 import com.fastrpc.transport.impl.NettyClientTransport;
@@ -14,6 +17,7 @@ import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
 public class JDKProxy implements InvocationHandler {
@@ -26,36 +30,36 @@ public class JDKProxy implements InvocationHandler {
     private int port;
     private LoadBalancer loadBalancer;
     private Transport transport;
-    private CircuitBreaker circuitBreaker;
+    private CircuitBreakerConfig circuitBreakerConfig;
+    private ConcurrentHashMap<String, CircuitBreakerStateMachine> circuitBreakerMap;
 
 
 
     public JDKProxy(Class<?> target, String ip, int port) {
-        this(target, ip, port, new NettyClientTransport());
+        this(target, ip, port, new NettyClientTransport(), null);
     }
 
-    public JDKProxy(Class<?> target, String ip, int port, Transport transport) {
-        this(target, ip, port, null, transport, null);
+    public JDKProxy(Class<?> target, String ip, int port, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+        this(target, ip, port, null, transport, circuitBreakerConfig);
     }
 
-    public JDKProxy(Class<?> target, LoadBalancer loadBalancer, Transport transport, CircuitBreaker circuitBreaker) {
-        this(target, null, -1, loadBalancer, transport, circuitBreaker);
+    public JDKProxy(Class<?> target, LoadBalancer loadBalancer, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+        this(target, null, -1, loadBalancer, transport, circuitBreakerConfig);
     }
 
-    public JDKProxy(Class<?> target, String ip, int port, LoadBalancer loadBalancer, Transport transport, CircuitBreaker circuitBreaker) {
+    public JDKProxy(Class<?> target, String ip, int port, LoadBalancer loadBalancer, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
         this.target = target;
         this.ip = ip;
         this.port = port;
         this.loadBalancer = loadBalancer;
         this.transport = transport;
-        this.circuitBreaker = circuitBreaker;
+        this.circuitBreakerConfig = circuitBreakerConfig;
+        this.circuitBreakerMap = new ConcurrentHashMap<>();
     }
 
     public Object createProxy() {
         return Proxy.newProxyInstance(target.getClassLoader(), new Class[]{target}, this);
     }
-
-
 
 
     @Override
@@ -73,31 +77,21 @@ public class JDKProxy implements InvocationHandler {
             // 2. filter out those have been tried
             List<InetSocketAddress> filteredList = publishedList.stream().filter(address -> !invoked.contains(address)).toList();
 
-            // 3. filter addresses those circuit breaker is close or half opened
-            List<InetSocketAddress> allowedList = filteredList.stream().filter(address -> circuitBreaker.allowRequest(address)).toList();
+            // 3. address to send request
+            InetSocketAddress address = loadBalancer.select(target.getName(), filteredList);
 
-            // 4. address to send request
-            InetSocketAddress address = loadBalancer.select(target.getName(), allowedList);
+            // 4. search circuit breaker by ip and port
+            CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getAddress() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(circuitBreakerConfig));
 
-            CircuitBreaker.Permit permit = circuitBreaker.tryAcquire(address);
-
-            if(permit == null){
-                // keep searching
-                continue;
-            }
+            // 5. decorate transport layer with circuit breaker layer
+            CheckedSupplier checkedSupplier = CircuitBreaker.decorateCheckedRunnable(circuitBreaker, () -> {
+                return transport.send(address, target, method, args);
+            });
 
             try {
-                // 4. send request
-                Object result = transport.send(address, target, method, args);
-
-                // 5. update circuit breaker via response
-                circuitBreaker.update(address, true, permit);
-                /*InetSocketAddress address = loadBalancer != null
-                        ? loadBalancer.next(target.getName())
-                        : new InetSocketAddress(ip, port);*/
-                return result;
+                return checkedSupplier.get();
             } catch (ConnectException | WriteFailureException | TimeoutException e) {
-                circuitBreaker.update(address, false, permit);
+
                 if (attempt >= MAX_ATTEMPTS) {
                     throw e;
                 }
@@ -109,8 +103,6 @@ public class JDKProxy implements InvocationHandler {
                     throw interruptedException;
                 }
             } catch (Exception e) {
-                // if business exception
-                circuitBreaker.update(address, true, permit);
                 throw e;
             } finally {
                 invoked.add(address);
