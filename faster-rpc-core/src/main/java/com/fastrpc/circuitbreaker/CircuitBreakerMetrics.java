@@ -8,7 +8,6 @@ import com.fastrpc.circuitbreaker.metrics.Metrics;
 import com.fastrpc.circuitbreaker.metrics.Snapshot;
 import com.fastrpc.circuitbreaker.metrics.TimeBasedMetrics;
 
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 
 public class CircuitBreakerMetrics implements CircuitBreaker.Metrics {
@@ -25,7 +24,7 @@ public class CircuitBreakerMetrics implements CircuitBreaker.Metrics {
                                   CircuitBreakerConfig circuitBreakerConfig) {
         if (slidingWindowType == CircuitBreakerConfig.SlidingWindowType.COUNT_BASED) {
             this.metrics = new CountBasedMetrics(windowSize);
-            this.minimumNumberOfCalls = Math.min(circuitBreakerConfig.getSlidingWindowSize(), windowSize);
+            this.minimumNumberOfCalls = Math.min(circuitBreakerConfig.getMinimumNumberOfCalls(), windowSize);
         } else {
             this.metrics = new TimeBasedMetrics(
                     circuitBreakerConfig.getClock(),

@@ -5,12 +5,15 @@ import lombok.Getter;
 
 @Getter
 public class IllegalStateTransitionException extends RuntimeException {
-    private StateTransition.State fromState;
-    private StateTransition.State toState;
-    public IllegalStateTransitionException(StateTransition.State fromState, StateTransition.State toState) {
+    private final String name;
+    private final StateTransition.State fromState;
+    private final StateTransition.State toState;
+
+    public IllegalStateTransitionException(String name, StateTransition.State fromState, StateTransition.State toState) {
         super(String
-                .format("CircuitBreaker tried an illegal state transition from %s to %s",
-                        fromState.toString(), toState.toString()));
+                .format("CircuitBreaker '%s' tried an illegal state transition from %s to %s",
+                        name, fromState.toString(), toState.toString()));
+        this.name = name;
         this.fromState = fromState;
         this.toState = toState;
     }

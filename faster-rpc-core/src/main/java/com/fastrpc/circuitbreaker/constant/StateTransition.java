@@ -29,12 +29,12 @@ public enum StateTransition {
     this.toState = toState;
   }
 
-  public static StateTransition transitionBetween(State fromState,
+  public static StateTransition transitionBetween(String name, State fromState,
                                                   State toState) {
     final StateTransition stateTransition = STATE_TRANSITION_MAP
             .get(Map.entry(fromState, toState));
     if (stateTransition == null) {
-      throw new IllegalStateTransitionException(fromState, toState);
+      throw new IllegalStateTransitionException(name, fromState, toState);
     }
     return stateTransition;
   }

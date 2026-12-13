@@ -3,6 +3,7 @@ package com.fastrpc.proxy;
 import com.fastrpc.circuitbreaker.CircuitBreaker;
 import com.fastrpc.circuitbreaker.CircuitBreakerStateMachine;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.exception.CallNotPermittedException;
 import com.fastrpc.exception.ConnectException;
 import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
@@ -81,7 +82,7 @@ public class JDKProxy implements InvocationHandler {
             InetSocketAddress address = loadBalancer.select(target.getName(), filteredList);
 
             // 4. search circuit breaker by ip and port
-            CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getAddress() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(circuitBreakerConfig));
+            CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getAddress() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(k, circuitBreakerConfig));
 
             // 5. decorate transport layer with circuit breaker layer
             CheckedSupplier checkedSupplier = CircuitBreaker.decorateCheckedRunnable(circuitBreaker, () -> {
@@ -91,8 +92,7 @@ public class JDKProxy implements InvocationHandler {
             try {
                 return checkedSupplier.get();
             } catch (ConnectException | WriteFailureException | TimeoutException e) {
-
-                if (attempt >= MAX_ATTEMPTS) {
+                if (attempt++ >= MAX_ATTEMPTS) {
                     throw e;
                 }
                 try {
@@ -102,11 +102,12 @@ public class JDKProxy implements InvocationHandler {
                     Thread.currentThread().interrupt();
                     throw interruptedException;
                 }
+            } catch (CallNotPermittedException e){
+                // no ops
             } catch (Exception e) {
                 throw e;
             } finally {
                 invoked.add(address);
-                attempt++;
             }
         }
     }

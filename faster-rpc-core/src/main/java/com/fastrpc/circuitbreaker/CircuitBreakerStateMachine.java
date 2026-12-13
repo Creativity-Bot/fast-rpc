@@ -3,15 +3,20 @@ package com.fastrpc.circuitbreaker;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import com.fastrpc.circuitbreaker.constant.Result;
 import com.fastrpc.circuitbreaker.constant.StateTransition;
+import com.fastrpc.exception.CallNotPermittedException;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
 import static java.time.temporal.ChronoUnit.MILLIS;
@@ -19,15 +24,17 @@ import static java.time.temporal.ChronoUnit.MILLIS;
 @Slf4j
 public class CircuitBreakerStateMachine implements CircuitBreaker {
 
+    private final String name;
     private final AtomicReference<CircuitBreakerState> stateReference;
     private final CircuitBreakerConfig circuitBreakerConfig;
     private final Clock clock;
     private final ReentrantLock lock = new ReentrantLock();
 
-    public CircuitBreakerStateMachine(CircuitBreakerConfig circuitBreakerConfig) {
+    public CircuitBreakerStateMachine(String name, CircuitBreakerConfig circuitBreakerConfig) {
+        this.name = name;
         this.circuitBreakerConfig = circuitBreakerConfig;
-        this.stateReference = new AtomicReference<>(getCircuitBreakerStateObjectFromState(circuitBreakerConfig.getInitialState()));
         this.clock = circuitBreakerConfig.getClock();
+        this.stateReference = new AtomicReference<>(getCircuitBreakerStateObjectFromState(circuitBreakerConfig.getInitialState()));
     }
 
 
@@ -35,25 +42,8 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
         return switch (state) {
             case CLOSED -> new ClosedState();
             case HALF_OPEN -> new HalfOpenState(0);
-            case OPEN -> new OpenState(1, circuitBreakerConfig.getWaitDurationInOpenState(), CircuitBreakerMetrics.forClosed(circuitBreakerConfig));
+            case OPEN -> new OpenState(1, Duration.ofSeconds(circuitBreakerConfig.getWaitDurationInOpenState()), CircuitBreakerMetrics.forClosed(circuitBreakerConfig));
         };
-    }
-
-    private interface CircuitBreakerState {
-
-        boolean acquirePermission();
-
-        void releasePermission();
-
-        void onError(Throwable throwable);
-
-        void onSuccess();
-
-        int attempts();
-
-        StateTransition.State getState();
-
-        CircuitBreakerMetrics getMetrics();
     }
 
     private class ClosedState implements CircuitBreakerState {
@@ -66,8 +56,12 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public boolean acquirePermission() {
+        public boolean tryAcquirePermission() {
             return isClosed.get();
+        }
+
+        @Override
+        public void acquirePermission() {
         }
 
         @Override
@@ -123,11 +117,18 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public boolean acquirePermission() {
-            if (permittedNumberOfCalls.getAndUpdate((current) -> current > 0 ? --current : current) >= 0) {
+        public boolean tryAcquirePermission() {
+            if (permittedNumberOfCalls.getAndUpdate((current) -> current > 0 ? --current : current) > 0) {
                 return true;
             }
             return false;
+        }
+
+        @Override
+        public void acquirePermission() {
+            if(!tryAcquirePermission()){
+                throw CallNotPermittedException.createCallNotPermittedException(CircuitBreakerStateMachine.this);
+            }
         }
 
         @Override
@@ -156,7 +157,7 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
 
         @Override
         public int attempts() {
-            return 0;
+            return attempts;
         }
 
         @Override
@@ -194,10 +195,10 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
         }
 
         @Override
-        public boolean acquirePermission() {
+        public boolean tryAcquirePermission() {
             if (clock.instant().isAfter(retryAfterWaitDuration)) {
                 toHalfOpenState();
-                boolean callPermitted = stateReference.get().acquirePermission();
+                boolean callPermitted = stateReference.get().tryAcquirePermission();
                 if (!callPermitted) {
                     metrics.onCallNotPermitted();
                 }
@@ -205,6 +206,13 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
             }
             metrics.onCallNotPermitted();
             return false;
+        }
+
+        @Override
+        public void acquirePermission() {
+            if(!tryAcquirePermission()){
+                throw CallNotPermittedException.createCallNotPermittedException(CircuitBreakerStateMachine.this);
+            }
         }
 
         @Override
@@ -268,10 +276,10 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
     private void stateTransition(StateTransition.State newState,
                                  UnaryOperator<CircuitBreakerState> newStateGenerator) {
         CircuitBreakerState previousState = stateReference.getAndUpdate(currentState -> {
-            StateTransition.transitionBetween(currentState.getState(), newState);
+            StateTransition.transitionBetween(getName(), currentState.getState(), newState);
             return newStateGenerator.apply(currentState);
         });
-        log.debug("transit from current state {} to new state {}", previousState.getState(), newState);
+        log.debug("CircuitBreaker '{}' transit from current state {} to new state {}", name, previousState.getState(), newState);
     }
 
     @Override
@@ -294,7 +302,47 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
     }
 
     @Override
-    public void onError(Exception e) {
-        stateReference.get().onError(e);
+    public void onError(Throwable throwable) {
+        handleThrowable(throwable);
+    }
+
+    private void handleThrowable(Throwable throwable) {
+        if (evaluatePredicate(circuitBreakerConfig.getIgnoreExceptionPredicate(), throwable)) {
+            log.debug("CircuitBreaker '{}' ignored an exception:", name, throwable);
+            releasePermission();
+            return;
+        }
+        if (evaluatePredicate(circuitBreakerConfig.getRecordExceptionPredicate(), throwable)) {
+            log.debug("CircuitBreaker '{}' recorded an exception as failure:", name, throwable);
+            stateReference.get().onError(throwable);
+        } else {
+            log.debug("CircuitBreaker '{}' recorded an exception as success:", name, throwable);
+            stateReference.get().onSuccess();
+        }
+    }
+
+    private <T> boolean evaluatePredicate(Predicate<T> predicate, T value) {
+        try {
+            return predicate.test(value);
+        } catch (Exception predicateException) {
+            releasePermission();
+            throw predicateException;
+        }
+    }
+
+
+    @Override
+    public String getName() {
+        return this.name;
+    }
+
+    @Override
+    public StateTransition.State getState() {
+        return stateReference.get().getState();
+    }
+
+    @Override
+    public String toString() {
+        return String.format("CircuitBreaker '%s'", this.name);
     }
 }

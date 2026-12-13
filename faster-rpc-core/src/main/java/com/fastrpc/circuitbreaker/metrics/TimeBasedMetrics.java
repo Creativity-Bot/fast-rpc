@@ -52,7 +52,6 @@ public class TimeBasedMetrics implements Metrics {
     }
 
     private PartialAggregation moveWindowToCurrentEpochSecond(PartialAggregation latestPartialAggregation) {
-        // 拿到当前时间，然后判断当前时间和记录过的最新时间的差距， 然后循环删除已经过期的
         long currentEpochSecond = clock.instant().getEpochSecond();
         long headEpochSecond = latestPartialAggregation.getEpochSeconds();
         long differenceInSeconds = currentEpochSecond - headEpochSecond;
@@ -62,11 +61,11 @@ public class TimeBasedMetrics implements Metrics {
         long secondsToMoveTheWindow = Math.min(differenceInSeconds, timeWindowSize);
         PartialAggregation currentPartialAggregation;
         do {
+            secondsToMoveTheWindow--;
+            moveHeadIndexByOne();
             currentPartialAggregation = getLatestPartialAggregation();
             totalAggregation.removeBucket(currentPartialAggregation);
             currentPartialAggregation.reset(currentEpochSecond - secondsToMoveTheWindow);
-            moveHeadIndexByOne();
-            secondsToMoveTheWindow--;
         } while (secondsToMoveTheWindow > 0);
         return getLatestPartialAggregation();
     }
