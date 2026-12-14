@@ -1,5 +1,6 @@
 package com.fastrpc.autoconfigure;
 
+import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "fastrpc")
@@ -10,6 +11,12 @@ public class FrpcProperties {
     private final Server server = new Server();
 
     private final RateLimit rateLimit = new RateLimit();
+
+    private final CircuitBreaker circuitBreaker = new CircuitBreaker();
+
+    public CircuitBreaker getCircuitBreaker() {
+        return circuitBreaker;
+    }
 
     public Registry getRegistry() {
         return registry;
@@ -139,6 +146,68 @@ public class FrpcProperties {
 
         public void setCapacity(double capacity) {
             this.capacity = capacity;
+        }
+    }
+
+    /**
+     * Client side circuit breaker settings. Every provider node gets its own circuit breaker
+     * created from these values. Invalid values fail the application start.
+     */
+    public static class CircuitBreaker {
+
+        /** Failure rate in percent, at or above which a circuit breaker opens. */
+        private float failureRateThreshold = CircuitBreakerConfig.DEFAULT_FAILURE_RATE_THRESHOLD;
+
+        /** Size of the sliding window in seconds. */
+        private int slidingWindowSize = CircuitBreakerConfig.DEFAULT_SLIDING_WINDOW_SIZE;
+
+        /** Minimum number of calls in the window before the failure rate is evaluated. */
+        private int minimumNumberOfCalls = CircuitBreakerConfig.DEFAULT_MINIMUM_NUMBER_OF_CALLS;
+
+        /** Number of probe calls allowed while half open. */
+        private int permittedNumberOfCallsInHalfOpenState = CircuitBreakerConfig.DEFAULT_PERMITTED_CALLS_IN_HALF_OPEN_STATE;
+
+        /** Seconds a circuit breaker stays open before probing again. */
+        private int waitDurationInOpenState = CircuitBreakerConfig.DEFAULT_WAIT_DURATION_IN_OPEN_STATE;
+
+        public float getFailureRateThreshold() {
+            return failureRateThreshold;
+        }
+
+        public void setFailureRateThreshold(float failureRateThreshold) {
+            this.failureRateThreshold = failureRateThreshold;
+        }
+
+        public int getSlidingWindowSize() {
+            return slidingWindowSize;
+        }
+
+        public void setSlidingWindowSize(int slidingWindowSize) {
+            this.slidingWindowSize = slidingWindowSize;
+        }
+
+        public int getMinimumNumberOfCalls() {
+            return minimumNumberOfCalls;
+        }
+
+        public void setMinimumNumberOfCalls(int minimumNumberOfCalls) {
+            this.minimumNumberOfCalls = minimumNumberOfCalls;
+        }
+
+        public int getPermittedNumberOfCallsInHalfOpenState() {
+            return permittedNumberOfCallsInHalfOpenState;
+        }
+
+        public void setPermittedNumberOfCallsInHalfOpenState(int permittedNumberOfCallsInHalfOpenState) {
+            this.permittedNumberOfCallsInHalfOpenState = permittedNumberOfCallsInHalfOpenState;
+        }
+
+        public int getWaitDurationInOpenState() {
+            return waitDurationInOpenState;
+        }
+
+        public void setWaitDurationInOpenState(int waitDurationInOpenState) {
+            this.waitDurationInOpenState = waitDurationInOpenState;
         }
     }
 }
