@@ -1,7 +1,6 @@
 package com.fastrpc.autoconfigure;
 
-import com.fastrpc.circuitbreaker.CircuitBreaker;
-import com.fastrpc.circuitbreaker.impl.CircuitBreakerImpl;
+import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import com.fastrpc.config.ServiceMap;
 import com.fastrpc.config.ServiceRateLimiter;
 import com.fastrpc.loadbalancer.LoadBalancer;
@@ -56,18 +55,29 @@ public class FrpcAutoConfiguration {
         return new RoundRobinLoadBalancer();
     }
 
+    /**
+     * Shared settings for the per-node circuit breakers created by every client proxy.
+     */
     @Bean
     @ConditionalOnMissingBean
-    public CircuitBreaker circuitBreaker() {
-        return new CircuitBreakerImpl();
+    public CircuitBreakerConfig circuitBreakerConfig(FrpcProperties properties) {
+        FrpcProperties.CircuitBreaker circuitBreaker = properties.getCircuitBreaker();
+        return CircuitBreakerConfig.custom()
+                .failureRateThreshold(circuitBreaker.getFailureRateThreshold())
+                .slidingWindowSize(circuitBreaker.getSlidingWindowSize())
+                .minimumNumberOfCalls(circuitBreaker.getMinimumNumberOfCalls())
+                .permittedNumberOfCallsInHalfOpenState(circuitBreaker.getPermittedNumberOfCallsInHalfOpenState())
+                .waitDurationInOpenState(circuitBreaker.getWaitDurationInOpenState())
+                .build();
     }
 
 
     @Bean
     @ConditionalOnMissingBean
     public FrpcClientBeanPostProcessor frpcClientBeanPostProcessor(Registry registry, Transport transport,
-                                                                   LoadBalancer loadBalancer, CircuitBreaker circuitBreaker) {
-        return new FrpcClientBeanPostProcessor(registry, transport, loadBalancer, circuitBreaker);
+                                                                   LoadBalancer loadBalancer,
+                                                                   CircuitBreakerConfig circuitBreakerConfig) {
+        return new FrpcClientBeanPostProcessor(registry, transport, loadBalancer, circuitBreakerConfig);
     }
 
     @Bean

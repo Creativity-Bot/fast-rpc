@@ -54,7 +54,7 @@ public class JDKProxy implements InvocationHandler {
         this.port = port;
         this.loadBalancer = loadBalancer;
         this.transport = transport;
-        this.circuitBreakerConfig = circuitBreakerConfig;
+        this.circuitBreakerConfig = circuitBreakerConfig != null ? circuitBreakerConfig : CircuitBreakerConfig.ofDefaults();
         this.circuitBreakerMap = new ConcurrentHashMap<>();
     }
 
@@ -82,7 +82,7 @@ public class JDKProxy implements InvocationHandler {
             InetSocketAddress address = loadBalancer.select(target.getName(), filteredList);
 
             // 4. search circuit breaker by ip and port
-            CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getAddress() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(k, circuitBreakerConfig));
+            CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getHostString() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(k, circuitBreakerConfig));
 
             // 5. decorate transport layer with circuit breaker layer
             CheckedSupplier checkedSupplier = CircuitBreaker.decorateCheckedRunnable(circuitBreaker, () -> {
