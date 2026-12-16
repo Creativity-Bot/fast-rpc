@@ -3,6 +3,8 @@ package com.fastrpc.autoconfigure;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import com.fastrpc.config.ServiceMap;
 import com.fastrpc.config.ServiceRateLimiter;
+import com.fastrpc.discovery.ServiceDiscovery;
+import com.fastrpc.discovery.impl.ZkDiscovery;
 import com.fastrpc.loadbalancer.LoadBalancer;
 import com.fastrpc.loadbalancer.impl.RoundRobinLoadBalancer;
 import com.fastrpc.registry.Registry;
@@ -43,6 +45,12 @@ public class FrpcAutoConfiguration {
         return new ZKRegistry(properties.getRegistry().getAddress());
     }
 
+    @Bean(destroyMethod = "shutdown")
+    @ConditionalOnMissingBean
+    public ServiceDiscovery serviceDiscovery(FrpcProperties properties) {
+        return new ZkDiscovery(properties.getRegistry().getAddress());
+    }
+
     @Bean
     @ConditionalOnMissingBean
     public Transport transport() {
@@ -75,9 +83,9 @@ public class FrpcAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public FrpcClientBeanPostProcessor frpcClientBeanPostProcessor(Registry registry, Transport transport,
-                                                                   LoadBalancer loadBalancer,
+                                                                   ServiceDiscovery discovery, LoadBalancer loadBalancer,
                                                                    CircuitBreakerConfig circuitBreakerConfig) {
-        return new FrpcClientBeanPostProcessor(registry, transport, loadBalancer, circuitBreakerConfig);
+        return new FrpcClientBeanPostProcessor(registry, transport, discovery, loadBalancer, circuitBreakerConfig);
     }
 
     @Bean

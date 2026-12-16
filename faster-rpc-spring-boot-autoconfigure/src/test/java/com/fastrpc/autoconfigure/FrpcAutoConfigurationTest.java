@@ -1,6 +1,7 @@
 package com.fastrpc.autoconfigure;
 
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.discovery.ServiceDiscovery;
 import com.fastrpc.registry.Registry;
 import com.fastrpc.server.impl.NettyServer;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,7 @@ class FrpcAutoConfigurationTest {
         runner.withPropertyValues("fastrpc.server.enabled=false")
                 .run(context -> {
                     assertThat(context).hasSingleBean(Registry.class);
+                    assertThat(context).hasSingleBean(ServiceDiscovery.class);
                     assertThat(context).hasSingleBean(FrpcClientBeanPostProcessor.class);
                     assertThat(context).hasSingleBean(FrpcServiceBeanPostProcessor.class);
                     assertThat(context).doesNotHaveBean(NettyServer.class);

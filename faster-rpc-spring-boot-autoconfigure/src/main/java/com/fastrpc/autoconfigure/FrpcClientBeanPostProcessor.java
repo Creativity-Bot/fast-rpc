@@ -2,6 +2,7 @@ package com.fastrpc.autoconfigure;
 
 import com.fastrpc.annotation.FrpcClient;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.discovery.ServiceDiscovery;
 import com.fastrpc.loadbalancer.LoadBalancer;
 import com.fastrpc.proxy.JDKProxy;
 import com.fastrpc.registry.Registry;
@@ -19,15 +20,17 @@ import java.util.Set;
 public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
 
     private final Registry registry;
+    private final ServiceDiscovery discovery;
     private final Transport transport;
     private final LoadBalancer loadBalancer;
     private final CircuitBreakerConfig circuitBreakerConfig;
     private final Set<String> subscribedServices = new HashSet<>();
 
-    public FrpcClientBeanPostProcessor(Registry registry, Transport transport, LoadBalancer loadBalancer,
+    public FrpcClientBeanPostProcessor(Registry registry, Transport transport, ServiceDiscovery discovery, LoadBalancer loadBalancer,
                                        CircuitBreakerConfig circuitBreakerConfig) {
         this.registry = registry;
         this.transport = transport;
+        this.discovery = discovery;
         this.loadBalancer = loadBalancer;
         this.circuitBreakerConfig = circuitBreakerConfig;
     }
@@ -47,10 +50,10 @@ public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
                 }
                 String serviceName = fieldType.getName();
                 if (!subscribedServices.contains(serviceName)) {
-                    registry.subscribeService(serviceName, addresses -> loadBalancer.accept(serviceName, addresses));
+                    discovery.subscribeService(serviceName);
                     subscribedServices.add(serviceName);
                 }
-                Object proxy = new JDKProxy(fieldType, loadBalancer, transport, circuitBreakerConfig).createProxy();
+                Object proxy = new JDKProxy(fieldType, loadBalancer, discovery, transport, circuitBreakerConfig).createProxy();
                 ReflectionUtils.makeAccessible(field);
                 try {
                     field.set(bean, proxy);

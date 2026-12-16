@@ -3,6 +3,7 @@ package com.fastrpc.proxy;
 import com.fastrpc.circuitbreaker.CircuitBreaker;
 import com.fastrpc.circuitbreaker.CircuitBreakerStateMachine;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.discovery.ServiceDiscovery;
 import com.fastrpc.exception.CallNotPermittedException;
 import com.fastrpc.exception.ConnectException;
 import com.fastrpc.exception.TimeoutException;
@@ -29,6 +30,7 @@ public class JDKProxy implements InvocationHandler {
     private Class<?> target;
     private String ip;
     private int port;
+    private ServiceDiscovery discovery;
     private LoadBalancer loadBalancer;
     private Transport transport;
     private CircuitBreakerConfig circuitBreakerConfig;
@@ -41,18 +43,19 @@ public class JDKProxy implements InvocationHandler {
     }
 
     public JDKProxy(Class<?> target, String ip, int port, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
-        this(target, ip, port, null, transport, circuitBreakerConfig);
+        this(target, ip, port, null, null, transport, circuitBreakerConfig);
     }
 
-    public JDKProxy(Class<?> target, LoadBalancer loadBalancer, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
-        this(target, null, -1, loadBalancer, transport, circuitBreakerConfig);
+    public JDKProxy(Class<?> target, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+        this(target, null, -1, loadBalancer, discovery, transport, circuitBreakerConfig);
     }
 
-    public JDKProxy(Class<?> target, String ip, int port, LoadBalancer loadBalancer, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+    public JDKProxy(Class<?> target, String ip, int port, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
         this.target = target;
         this.ip = ip;
         this.port = port;
         this.loadBalancer = loadBalancer;
+        this.discovery = discovery;
         this.transport = transport;
         this.circuitBreakerConfig = circuitBreakerConfig != null ? circuitBreakerConfig : CircuitBreakerConfig.ofDefaults();
         this.circuitBreakerMap = new ConcurrentHashMap<>();
@@ -72,13 +75,13 @@ public class JDKProxy implements InvocationHandler {
 
         for (int attempt = 1; ;) {
 
-            // 1. get the latest endpoints from service registry
-            List<InetSocketAddress> publishedList = loadBalancer.getAddresses(target.getName());
+            // 1. get the latest endpoints from service discovery
+            List<InetSocketAddress> publishedList = discovery.getAddresses(target.getName());
 
             // 2. filter out those have been tried
             List<InetSocketAddress> filteredList = publishedList.stream().filter(address -> !invoked.contains(address)).toList();
 
-            // 3. address to send request
+            // 3. select address from load balancer
             InetSocketAddress address = loadBalancer.select(target.getName(), filteredList);
 
             // 4. search circuit breaker by ip and port

@@ -9,7 +9,5 @@ public interface Registry {
 
     void registerService(String targetInterfaceName, InetSocketAddress hostAndPort);
 
-    void subscribeService(String targetInterfaceName, ServiceListener listener);
-
     void shutdown();
 }
