@@ -32,6 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Slf4j
 public class NettyServer implements Server {
 
+    private final String name;
+
     private final int workerNumbers;
 
     private final int handlerNumbers;
@@ -64,12 +66,9 @@ public class NettyServer implements Server {
 
     private final AtomicBoolean stopped = new AtomicBoolean(false);
 
-    public NettyServer(int workerNumbers, int handlerNumbers, int serviceNumbers, ServiceMap serviceMap, ServiceRateLimiter serviceRateLimiter, Registry registry) {
-        this(workerNumbers, handlerNumbers, serviceNumbers, serviceMap, serviceRateLimiter, registry, "localhost", 9527, 15, 0, TimeUnit.SECONDS);
-    }
-
     @Builder
-    public NettyServer(int workerNumbers, int handlerNumbers, int serviceNumbers, ServiceMap serviceMap, ServiceRateLimiter serviceRateLimiter, Registry registry, String ip, int port, long readIdleTime, long writeIdleTime, TimeUnit timeUnit) {
+    public NettyServer(String name, int workerNumbers, int handlerNumbers, int serviceNumbers, ServiceMap serviceMap, ServiceRateLimiter serviceRateLimiter, Registry registry, String ip, int port, long readIdleTime, long writeIdleTime, TimeUnit timeUnit) {
+        this.name = name;
         this.workerNumbers = workerNumbers;
         this.handlerNumbers = handlerNumbers;
         this.serviceNumbers = serviceNumbers;
@@ -130,7 +129,7 @@ public class NettyServer implements Server {
                 public void operationComplete(Future<? super Void> future) throws Exception {
                     if (future.isSuccess()) {
                         // register services
-                        registerServices(ip, port);
+                        registerService(ip, port);
 
                         //listen for closure
                         Channel channel = channelFuture.channel();
@@ -152,12 +151,8 @@ public class NettyServer implements Server {
         }
     }
 
-    private void registerServices(String ip, int port) {
-        Iterator iterator = serviceMap.getServiceSet().iterator();
-        while (iterator.hasNext()) {
-            String service = (String) iterator.next();
-            registry.registerService(service, new InetSocketAddress(ip, port));
-        }
+    private void registerService(String ip, int port) {
+        registry.registerService(name, new InetSocketAddress(ip, port));
     }
 
     @Override

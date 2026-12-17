@@ -23,8 +23,8 @@ public class ZKRegistry implements Registry {
     }
 
     @Override
-    public void registerService(String targetInterfaceName, InetSocketAddress hostAndPort) {
-        String servicePath = servicePath(targetInterfaceName);
+    public void registerService(String applicationName, InetSocketAddress hostAndPort) {
+        String servicePath = servicePath(applicationName);
         try {
             if (client.checkExists().forPath(servicePath) == null) {
                 this.client.create().creatingParentsIfNeeded().withMode(CreateMode.PERSISTENT).forPath(servicePath);
@@ -45,7 +45,7 @@ public class ZKRegistry implements Registry {
         }
     }
 
-    private String servicePath(String targetInterfaceName) {
-        return SERVICE_PREFIX + "/" + targetInterfaceName + SERVICE_SUFFIX;
+    private String servicePath(String applicationName) {
+        return SERVICE_PREFIX + "/" + applicationName + SERVICE_SUFFIX;
     }
 }

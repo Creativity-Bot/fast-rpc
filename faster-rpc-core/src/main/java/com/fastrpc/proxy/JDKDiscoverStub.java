@@ -22,14 +22,13 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
-public class JDKProxy implements InvocationHandler {
+public class JDKDiscoverStub implements InvocationHandler {
     private static final int MAX_ATTEMPTS = 3;
     private static final int BACKOFF_PERIOD = 1;
     private static final int BACKOFF_MULTIPLIER = 2;
 
     private Class<?> target;
-    private String ip;
-    private int port;
+    private String serviceName;
     private ServiceDiscovery discovery;
     private LoadBalancer loadBalancer;
     private Transport transport;
@@ -37,23 +36,9 @@ public class JDKProxy implements InvocationHandler {
     private ConcurrentHashMap<String, CircuitBreakerStateMachine> circuitBreakerMap;
 
 
-
-    public JDKProxy(Class<?> target, String ip, int port) {
-        this(target, ip, port, new NettyClientTransport(), null);
-    }
-
-    public JDKProxy(Class<?> target, String ip, int port, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
-        this(target, ip, port, null, null, transport, circuitBreakerConfig);
-    }
-
-    public JDKProxy(Class<?> target, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
-        this(target, null, -1, loadBalancer, discovery, transport, circuitBreakerConfig);
-    }
-
-    public JDKProxy(Class<?> target, String ip, int port, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+    public JDKDiscoverStub(Class<?> target, String serviceName, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
         this.target = target;
-        this.ip = ip;
-        this.port = port;
+        this.serviceName = serviceName;
         this.loadBalancer = loadBalancer;
         this.discovery = discovery;
         this.transport = transport;
@@ -76,7 +61,7 @@ public class JDKProxy implements InvocationHandler {
         for (int attempt = 1; ;) {
 
             // 1. get the latest endpoints from service discovery
-            List<InetSocketAddress> publishedList = discovery.getAddresses(target.getName());
+            List<InetSocketAddress> publishedList = discovery.getAddresses(serviceName);
 
             // 2. filter out those have been tried
             List<InetSocketAddress> filteredList = publishedList.stream().filter(address -> !invoked.contains(address)).toList();

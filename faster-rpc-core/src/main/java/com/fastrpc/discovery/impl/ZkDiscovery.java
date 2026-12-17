@@ -36,8 +36,8 @@ public class ZkDiscovery implements ServiceDiscovery {
     }
 
     @Override
-    public void subscribeService(String targetInterfaceName) {
-        String serviceFullPath = servicePath(targetInterfaceName);
+    public void subscribeService(String serviceName) {
+        String serviceFullPath = servicePath(serviceName);
 
         // add listener on service for update in the future
         CuratorCache curatorCache = CuratorCache.build(client, serviceFullPath);
@@ -50,7 +50,7 @@ public class ZkDiscovery implements ServiceDiscovery {
                             || type == PathChildrenCacheEvent.Type.INITIALIZED) {
                         try {
                             List<String> newNodes = client.getChildren().forPath(serviceFullPath);
-                            map.put(targetInterfaceName, List.copyOf(mapPathToSocketAddr(newNodes)));
+                            map.put(serviceName, List.copyOf(mapPathToSocketAddr(newNodes)));
                         } catch (RuntimeException e) {
                             log.error("service watch update failed", e);
                         }
@@ -62,6 +62,7 @@ public class ZkDiscovery implements ServiceDiscovery {
 
     @Override
     public List<InetSocketAddress> getAddresses(String serviceName) {
+        // todo
         return map.get(serviceName);
     }
 
@@ -80,7 +81,7 @@ public class ZkDiscovery implements ServiceDiscovery {
                 .collect(Collectors.toList());
     }
 
-    private String servicePath(String targetInterfaceName) {
-        return SERVICE_PREFIX + "/" + targetInterfaceName + SERVICE_SUFFIX;
+    private String servicePath(String serviceName) {
+        return SERVICE_PREFIX + "/" + serviceName + SERVICE_SUFFIX;
     }
 }

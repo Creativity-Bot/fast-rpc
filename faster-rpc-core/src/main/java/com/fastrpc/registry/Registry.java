@@ -5,9 +5,9 @@ import java.net.InetSocketAddress;
 public interface Registry {
 
     String SERVICE_PREFIX = "/frpc";
-    String SERVICE_SUFFIX = "/addresses";
+    String SERVICE_SUFFIX = "/address";
 
-    void registerService(String targetInterfaceName, InetSocketAddress hostAndPort);
+    void registerService(String applicationName, InetSocketAddress hostAndPort);
 
     void shutdown();
 }
