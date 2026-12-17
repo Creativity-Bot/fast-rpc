@@ -3,14 +3,23 @@ package com.fastrpc.autoconfigure;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @ConfigurationProperties(prefix = "fastrpc")
 public class FrpcProperties {
 
+    private final Map<String, Client> clients = new LinkedHashMap<>();
+
     private final Registry registry = new Registry();
+
+    private final Discovery discovery  = new Discovery();
 
     private final Server server = new Server();
 
     private final RateLimit rateLimit = new RateLimit();
+
+    private String loadBalance = "round-robin";
 
     private final CircuitBreaker circuitBreaker = new CircuitBreaker();
 
@@ -18,8 +27,23 @@ public class FrpcProperties {
         return circuitBreaker;
     }
 
+    public Map<String, Client> getClients() {
+        return clients;
+    }
+
+    public String getLoadBalance() {
+        return loadBalance;
+    }
+    public void setLoadBalance(String loadBalance) {
+        this.loadBalance = loadBalance;
+    }
+
     public Registry getRegistry() {
         return registry;
+    }
+
+    public Discovery getDiscovery() {
+        return discovery;
     }
 
     public Server getServer() {
@@ -28,6 +52,23 @@ public class FrpcProperties {
 
     public RateLimit getRateLimit() {
         return rateLimit;
+    }
+
+    /**
+     * One named client, bound from {@code fastrpc.client.<name>}.
+     */
+    public static class Client {
+
+        /** {@code dns://host:port} or {@code discovery://service-name}. */
+        private String address;
+
+        public String getAddress() {
+            return address;
+        }
+
+        public void setAddress(String address) {
+            this.address = address;
+        }
     }
 
     public static class Registry {
@@ -43,7 +84,31 @@ public class FrpcProperties {
         }
     }
 
+    public static class Discovery {
+
+        private String address = "127.0.0.1:2181";
+
+        public String getAddress() {
+            return address;
+        }
+
+        public void setAddress(String address) {
+            this.address = address;
+        }
+    }
+
+    public static class Loadbalance {
+
+        private String policy = "round-robin";
+
+        public String getPolicy() {
+            return policy;
+        }
+    }
+
     public static class Server {
+
+        private String name;
 
         private boolean enabled = false;
 
@@ -60,6 +125,14 @@ public class FrpcProperties {
         private long readIdleSeconds = 15;
 
         private long writeIdleSeconds = 0;
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
 
         public boolean isEnabled() {
             return enabled;

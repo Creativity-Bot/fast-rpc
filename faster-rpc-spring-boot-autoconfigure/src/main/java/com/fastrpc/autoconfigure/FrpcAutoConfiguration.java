@@ -12,6 +12,7 @@ import com.fastrpc.registry.impl.ZKRegistry;
 import com.fastrpc.server.impl.NettyServer;
 import com.fastrpc.transport.Transport;
 import com.fastrpc.transport.impl.NettyClientTransport;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -19,7 +20,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
 import java.util.concurrent.TimeUnit;
 
 @AutoConfiguration
@@ -41,14 +41,16 @@ public class FrpcAutoConfiguration {
 
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "fastrpc.registry", name = "address")
     public Registry registry(FrpcProperties properties) {
         return new ZKRegistry(properties.getRegistry().getAddress());
     }
 
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnMissingBean
+    @ConditionalOnProperty(prefix = "fastrpc.discovery", name = "address")
     public ServiceDiscovery serviceDiscovery(FrpcProperties properties) {
-        return new ZkDiscovery(properties.getRegistry().getAddress());
+        return new ZkDiscovery(properties.getDiscovery().getAddress());
     }
 
     @Bean
@@ -59,8 +61,15 @@ public class FrpcAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public LoadBalancer loadBalancer() {
-        return new RoundRobinLoadBalancer();
+    @ConditionalOnProperty(prefix = "fastrpc", name = "load-balance")
+    public LoadBalancer loadBalancer(FrpcProperties properties) {
+        String loadBalance = properties.getLoadBalance();
+        switch (loadBalance) {
+            case "round-robin":
+                return new RoundRobinLoadBalancer();
+            default:
+                throw new IllegalStateException("Unsupported load balancer: " + properties.getLoadBalance());
+        }
     }
 
     /**
@@ -82,10 +91,13 @@ public class FrpcAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public FrpcClientBeanPostProcessor frpcClientBeanPostProcessor(Registry registry, Transport transport,
-                                                                   ServiceDiscovery discovery, LoadBalancer loadBalancer,
-                                                                   CircuitBreakerConfig circuitBreakerConfig) {
-        return new FrpcClientBeanPostProcessor(registry, transport, discovery, loadBalancer, circuitBreakerConfig);
+    public FrpcClientBeanPostProcessor frpcClientBeanPostProcessor(Transport transport,
+                                                                   ObjectProvider<ServiceDiscovery> discovery,
+                                                                   ObjectProvider<LoadBalancer> loadBalancer,
+                                                                   CircuitBreakerConfig circuitBreakerConfig,
+                                                                   FrpcProperties properties) {
+        return new FrpcClientBeanPostProcessor(transport, discovery.getIfAvailable(),
+                loadBalancer.getIfAvailable(), circuitBreakerConfig, properties);
     }
 
     @Bean
@@ -107,7 +119,7 @@ public class FrpcAutoConfiguration {
         public NettyServer nettyServer(FrpcProperties properties, ServiceMap serviceMap,
                                        ServiceRateLimiter serviceRateLimiter, Registry registry) {
             FrpcProperties.Server server = properties.getServer();
-            return new NettyServer(server.getWorkerThreads(), server.getHandlerThreads(), server.getServiceThreads(),
+            return new NettyServer(server.getName(), server.getWorkerThreads(), server.getHandlerThreads(), server.getServiceThreads(),
                     serviceMap, serviceRateLimiter, registry, server.getIp(), server.getPort(),
                     server.getReadIdleSeconds(), server.getWriteIdleSeconds(), TimeUnit.SECONDS);
         }
