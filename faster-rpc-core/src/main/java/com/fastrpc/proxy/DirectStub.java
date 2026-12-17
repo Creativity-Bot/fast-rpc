@@ -16,7 +16,7 @@ import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.util.concurrent.TimeUnit;
 
-public class JDKDirectStub implements InvocationHandler {
+public class DirectStub implements InvocationHandler {
     private static final int MAX_ATTEMPTS = 3;
     private static final int BACKOFF_PERIOD = 1;
     private static final int BACKOFF_MULTIPLIER = 2;
@@ -29,7 +29,7 @@ public class JDKDirectStub implements InvocationHandler {
     private CircuitBreakerStateMachine circuitBreaker;
 
 
-    public JDKDirectStub(Class<?> target, String hostName, int port, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+    public DirectStub(Class<?> target, String hostName, int port, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
         this.target = target;
         this.hostName = hostName;
         this.port = port;

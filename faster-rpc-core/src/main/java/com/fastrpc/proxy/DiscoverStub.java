@@ -11,7 +11,6 @@ import com.fastrpc.exception.WriteFailureException;
 import com.fastrpc.functions.CheckedSupplier;
 import com.fastrpc.loadbalancer.LoadBalancer;
 import com.fastrpc.transport.Transport;
-import com.fastrpc.transport.impl.NettyClientTransport;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -22,7 +21,7 @@ import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
-public class JDKDiscoverStub implements InvocationHandler {
+public class DiscoverStub implements InvocationHandler {
     private static final int MAX_ATTEMPTS = 3;
     private static final int BACKOFF_PERIOD = 1;
     private static final int BACKOFF_MULTIPLIER = 2;
@@ -36,7 +35,7 @@ public class JDKDiscoverStub implements InvocationHandler {
     private ConcurrentHashMap<String, CircuitBreakerStateMachine> circuitBreakerMap;
 
 
-    public JDKDiscoverStub(Class<?> target, String serviceName, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
+    public DiscoverStub(Class<?> target, String serviceName, LoadBalancer loadBalancer, ServiceDiscovery discovery, Transport transport, CircuitBreakerConfig circuitBreakerConfig) {
         this.target = target;
         this.serviceName = serviceName;
         this.loadBalancer = loadBalancer;

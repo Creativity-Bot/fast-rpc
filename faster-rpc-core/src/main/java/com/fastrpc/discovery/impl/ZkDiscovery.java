@@ -62,7 +62,6 @@ public class ZkDiscovery implements ServiceDiscovery {
 
     @Override
     public List<InetSocketAddress> getAddresses(String serviceName) {
-        // todo
         return map.get(serviceName);
     }
 

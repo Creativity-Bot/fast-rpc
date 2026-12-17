@@ -4,8 +4,8 @@ import com.fastrpc.annotation.FrpcClient;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
 import com.fastrpc.discovery.ServiceDiscovery;
 import com.fastrpc.loadbalancer.LoadBalancer;
-import com.fastrpc.proxy.JDKDirectStub;
-import com.fastrpc.proxy.JDKDiscoverStub;
+import com.fastrpc.proxy.DirectStub;
+import com.fastrpc.proxy.DiscoverStub;
 import com.fastrpc.transport.Transport;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanCreationException;
@@ -19,7 +19,7 @@ import java.util.Map;
 
 public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
 
-    private static final String DNS_SCHEME = "dns://";
+    private static final String DIRECT_SCHEME = "direct://";
     private static final String DISCOVERY_SCHEME = "discovery://";
 
     private final ServiceDiscovery discovery;
@@ -60,19 +60,19 @@ public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
 
                 Object proxy = jdkProxyMap.computeIfAbsent(interfaceName, (k) -> {
                     Object p = null;
-                    if (client.getAddress().regionMatches(true, 0, DNS_SCHEME, 0, DNS_SCHEME.length())) {
-                        String endpoint = client.getAddress().substring(DNS_SCHEME.length());
+                    if (client.getAddress().regionMatches(true, 0, DIRECT_SCHEME, 0, DIRECT_SCHEME.length())) {
+                        String endpoint = client.getAddress().substring(DIRECT_SCHEME.length());
                         int portSeparator = endpoint.lastIndexOf(':');
                         if (portSeparator <= 0 || portSeparator == endpoint.length() - 1) {
-                            throw new BeanCreationException(beanName, "dns address requires host:port");
+                            throw new BeanCreationException(beanName, "address requires host:port");
                         }
                         String host = endpoint.substring(0, portSeparator);
                         int port = Integer.parseInt(endpoint.substring(portSeparator + 1));
-                        p = new JDKDirectStub(fieldType, host, port, transport, circuitBreakerConfig).createProxy();
+                        p = new DirectStub(fieldType, host, port, transport, circuitBreakerConfig).createProxy();
                     } else if (client.getAddress().regionMatches(true, 0, DISCOVERY_SCHEME, 0, DISCOVERY_SCHEME.length())) {
                         String serviceName = client.getAddress().substring(DISCOVERY_SCHEME.length());
                         discovery.subscribeService(serviceName);
-                        p = new JDKDiscoverStub(fieldType, serviceName, loadBalancer, discovery, transport, circuitBreakerConfig).createProxy();
+                        p = new DiscoverStub(fieldType, serviceName, loadBalancer, discovery, transport, circuitBreakerConfig).createProxy();
                     }
                     return p;
                 });
