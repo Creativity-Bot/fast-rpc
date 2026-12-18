@@ -21,7 +21,7 @@ import java.util.stream.Collectors;
 public class ZkDiscovery implements ServiceDiscovery {
 
     final static String SERVICE_PREFIX = "/frpc";
-    final static String SERVICE_SUFFIX = "/addresses";
+    final static String SERVICE_SUFFIX = "/address";
 
     private final CuratorFramework client;
 
@@ -38,6 +38,13 @@ public class ZkDiscovery implements ServiceDiscovery {
     @Override
     public void subscribeService(String serviceName) {
         String serviceFullPath = servicePath(serviceName);
+
+        try {
+            List<String> newNodes = client.getChildren().forPath(serviceFullPath);
+            map.put(serviceName, List.copyOf(mapPathToSocketAddr(newNodes)));
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
 
         // add listener on service for update in the future
         CuratorCache curatorCache = CuratorCache.build(client, serviceFullPath);

@@ -123,30 +123,24 @@ public class NettyServer implements Server {
             });
 
 
-            ChannelFuture channelFuture = serverBootstrap.bind(ip, port);
-            channelFuture.addListener(new GenericFutureListener<Future<? super Void>>() {
+            ChannelFuture bindFuture = serverBootstrap.bind(ip, port).sync();
+
+            if (registry != null) {
+                registerService(ip, port);
+            }
+
+            //listen for closure
+            Channel channel = bindFuture.channel();
+            ChannelFuture closeFuture = channel.closeFuture();
+            closeFuture.addListener(new GenericFutureListener<Future<? super Void>>() {
                 @Override
                 public void operationComplete(Future<? super Void> future) throws Exception {
-                    if (future.isSuccess()) {
-                        // register services
-                        registerService(ip, port);
-
-                        //listen for closure
-                        Channel channel = channelFuture.channel();
-                        ChannelFuture closeFuture = channel.closeFuture();
-                        closeFuture.addListener(new GenericFutureListener<Future<? super Void>>() {
-                            @Override
-                            public void operationComplete(Future<? super Void> future) throws Exception {
-                                if (future.isSuccess()) {
-                                    stop();
-                                }
-                            }
-                        });
-                    }
+                    stop();
                 }
             });
+
         } catch (Exception e) {
-            log.error("server failed to init due to {}", e);
+            log.error("server failed to init", e);
              stop();
         }
     }
@@ -160,7 +154,9 @@ public class NettyServer implements Server {
         if (!stopped.compareAndSet(false, true)) {
             return;
         }
-        registry.shutdown();
+        if (registry != null) {
+            registry.shutdown();
+        }
         bossGroup.shutdownGracefully();
         workerGroup.shutdownGracefully();
         handlerGroup.shutdownGracefully();
