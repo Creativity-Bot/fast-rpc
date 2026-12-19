@@ -14,6 +14,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.nio.channels.ClosedChannelException;
 import java.util.concurrent.TimeUnit;
 
 public class DirectStub implements InvocationHandler {
@@ -45,6 +46,15 @@ public class DirectStub implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        if (method.getDeclaringClass() == Object.class) {
+            return switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> target.getName() + " proxy";
+                default -> throw new UnsupportedOperationException(method.getName());
+            };
+        }
+
         long backoffSeconds = BACKOFF_PERIOD;
 
         InetSocketAddress address = new InetSocketAddress(hostName, port);
@@ -56,7 +66,8 @@ public class DirectStub implements InvocationHandler {
         for (int attempt = 1; ;) {
             try {
                 return checkedSupplier.get();
-            } catch (ConnectException | WriteFailureException | TimeoutException | CallNotPermittedException e) {
+            } catch (ConnectException | WriteFailureException | TimeoutException | CallNotPermittedException |
+                     ClosedChannelException e) {
                 if (attempt++ >= MAX_ATTEMPTS) {
                     throw e;
                 }

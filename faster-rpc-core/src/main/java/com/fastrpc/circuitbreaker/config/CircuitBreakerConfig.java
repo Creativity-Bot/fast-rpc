@@ -6,6 +6,7 @@ import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
 import lombok.Getter;
 
+import java.nio.channels.ClosedChannelException;
 import java.time.Clock;
 import java.util.function.Predicate;
 
@@ -26,7 +27,8 @@ public class CircuitBreakerConfig {
     private static final Predicate<Throwable> DEFAULT_RECORD_EXCEPTION_PREDICATE = throwable ->
             throwable instanceof ConnectException
                     || throwable instanceof WriteFailureException
-                    || throwable instanceof TimeoutException;
+                    || throwable instanceof TimeoutException
+            || throwable instanceof ClosedChannelException;
     private static final Predicate<Throwable> DEFAULT_IGNORE_EXCEPTION_PREDICATE = throwable -> false;
 
     public enum SlidingWindowType {

@@ -86,7 +86,7 @@ public class NettyServer implements Server {
     }
 
     @Override
-    public void start() {
+    public void start() throws Exception{
 
         LoggingHandler loggingHandler = new LoggingHandler();
         FastRPCSerializer fastRPCSerializer = new FastRPCSerializer();
@@ -141,7 +141,8 @@ public class NettyServer implements Server {
 
         } catch (Exception e) {
             log.error("server failed to init", e);
-             stop();
+            stop();
+            throw e;
         }
     }
 

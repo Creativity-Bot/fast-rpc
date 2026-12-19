@@ -15,8 +15,13 @@ public class FrpcServerLifecycle implements SmartLifecycle {
 
     @Override
     public void start() {
-        server.start();
-        running = true;
+        try {
+            server.start();
+            running = true;
+        } catch (Exception e){
+            running = false;
+            throw new RuntimeException(e);
+        }
     }
 
     @Override

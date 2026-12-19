@@ -16,6 +16,7 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
@@ -52,6 +53,15 @@ public class DiscoverStub implements InvocationHandler {
 
     @Override
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+        if (method.getDeclaringClass() == Object.class) {
+            return switch (method.getName()) {
+                case "equals" -> proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> target.getName() + " proxy";
+                default -> throw new UnsupportedOperationException(method.getName());
+            };
+        }
+
         long backoffSeconds = BACKOFF_PERIOD;
 
         // keep record of used nodes
@@ -62,23 +72,21 @@ public class DiscoverStub implements InvocationHandler {
             // 1. get the latest endpoints from service discovery
             List<InetSocketAddress> publishedList = discovery.getAddresses(serviceName);
 
-            // 2. filter out those have been tried
-            List<InetSocketAddress> filteredList = publishedList.stream().filter(address -> !invoked.contains(address)).toList();
+            // 2. select address from load balancer
+            InetSocketAddress address = loadBalancer.select(target.getName(), publishedList);
 
-            // 3. select address from load balancer
-            InetSocketAddress address = loadBalancer.select(target.getName(), filteredList);
-
-            // 4. search circuit breaker by ip and port
+            // 3. search circuit breaker by ip and port
             CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getHostString() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(k, circuitBreakerConfig));
 
-            // 5. decorate transport layer with circuit breaker layer
+            // 4. decorate transport layer with circuit breaker layer
             CheckedSupplier checkedSupplier = CircuitBreaker.decorateCheckedRunnable(circuitBreaker, () -> {
                 return transport.send(address, target, method, args);
             });
 
             try {
                 return checkedSupplier.get();
-            } catch (ConnectException | WriteFailureException | TimeoutException e) {
+            } catch (ConnectException | WriteFailureException | TimeoutException | CallNotPermittedException |
+                     ClosedChannelException e) {
                 if (attempt++ >= MAX_ATTEMPTS) {
                     throw e;
                 }
@@ -89,8 +97,6 @@ public class DiscoverStub implements InvocationHandler {
                     Thread.currentThread().interrupt();
                     throw interruptedException;
                 }
-            } catch (CallNotPermittedException e){
-                // no ops
             } catch (Exception e) {
                 throw e;
             } finally {
