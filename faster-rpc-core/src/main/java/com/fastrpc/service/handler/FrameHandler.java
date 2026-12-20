@@ -19,6 +19,8 @@ import java.lang.reflect.Method;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -60,29 +62,29 @@ public class FrameHandler extends SimpleChannelInboundHandler<Map<String, Object
 
         MessageType messageType = MessageType.from(type);
         if (messageType == MessageType.REQUEST) {
-            try {
-                Future<?> future = servicesPool.submit(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            Frame frame = invokeMethod(msg);
-                            if(Thread.currentThread().isInterrupted()){
-                                return;
-                            }
-                            ctx.channel().writeAndFlush(new Packet(frame, requestId, MessageType.RESPONSE.getCode()));
-                        } catch (Exception e) {
-                            Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
-                            if (cause instanceof InterruptedException) {
-                                return;
-                            }
-                            ctx.channel().writeAndFlush(new Packet(new ResultFrame(null, (Exception) cause), requestId, MessageType.RESPONSE.getCode()));
-                        } finally {
-                            map.remove(requestId);
-                        }
+            FutureTask<Void> task = new FutureTask<>(() -> {
+                try {
+                    Frame frame = invokeMethod(msg);
+                    if (Thread.currentThread().isInterrupted()) {
+                        return null;
                     }
-                });
-                map.put(requestId, future);
-            } catch (Exception e) {
+                    ctx.channel().writeAndFlush(new Packet(frame, requestId, MessageType.RESPONSE.getCode()));
+                } catch (Exception e) {
+                    Throwable cause = e instanceof InvocationTargetException ? e.getCause() : e;
+                    if (cause instanceof InterruptedException) {
+                        return null;
+                    }
+                    ctx.channel().writeAndFlush(new Packet(new ResultFrame(null, (Exception) cause), requestId, MessageType.RESPONSE.getCode()));
+                } finally {
+                    map.remove(requestId);
+                }
+                return null;
+            });
+            map.put(requestId, task);
+            try {
+                servicesPool.execute(task);
+            } catch (RejectedExecutionException e) {
+                map.remove(requestId);
                 ctx.channel().writeAndFlush(new Packet(new ResultFrame(null, e), requestId, MessageType.RESPONSE.getCode()));
             }
         }
