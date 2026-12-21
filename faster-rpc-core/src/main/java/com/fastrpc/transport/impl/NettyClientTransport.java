@@ -3,6 +3,7 @@ package com.fastrpc.transport.impl;
 import com.fastrpc.client.impl.NettyClient;
 import com.fastrpc.constant.Flag;
 import com.fastrpc.constant.MessageType;
+import com.fastrpc.exception.ConnectException;
 import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
 import com.fastrpc.protocol.DataFrame;
@@ -24,7 +25,9 @@ public class NettyClientTransport implements Transport {
     @Override
     public Object send(InetSocketAddress address, Class<?> target, Method method, Object[] args) throws Throwable {
         Channel channel = NettyClient.get(address.getAddress().getHostAddress(), address.getPort());
-
+        if (!channel.isActive()) {
+            throw new ConnectException("channel has been closed");
+        }
         if (channel.attr(InFlight.KEY).get() == null) {
             channel.attr(InFlight.KEY).setIfAbsent(new InFlight());
         }
