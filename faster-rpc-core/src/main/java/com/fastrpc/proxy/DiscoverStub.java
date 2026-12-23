@@ -18,7 +18,9 @@ import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.nio.channels.ClosedChannelException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -67,13 +69,19 @@ public class DiscoverStub implements InvocationHandler {
         // keep record of used nodes
         List<InetSocketAddress> invoked = new ArrayList<>(MAX_ATTEMPTS);
 
+        // nodes whose circuit breaker rejected this call
+        Set<InetSocketAddress> rejected = new HashSet<>();
+
         for (int attempt = 1; ;) {
 
             // 1. get the latest endpoints from service discovery
             List<InetSocketAddress> publishedList = discovery.getAddresses(serviceName);
+            List<InetSocketAddress> candidates = publishedList == null || rejected.isEmpty()
+                    ? publishedList
+                    : publishedList.stream().filter(node -> !rejected.contains(node)).toList();
 
             // 2. select address from load balancer
-            InetSocketAddress address = loadBalancer.select(target.getName(), publishedList);
+            InetSocketAddress address = loadBalancer.select(target.getName(), candidates);
 
             // 3. search circuit breaker by ip and port
             CircuitBreakerStateMachine circuitBreaker = circuitBreakerMap.computeIfAbsent(address.getHostString() + ":" + address.getPort(), (k) -> new CircuitBreakerStateMachine(k, circuitBreakerConfig));
@@ -85,7 +93,13 @@ public class DiscoverStub implements InvocationHandler {
 
             try {
                 return checkedSupplier.get();
-            } catch (ConnectException | WriteFailureException | TimeoutException | CallNotPermittedException |
+            } catch (CallNotPermittedException e) {
+                // switch to another node at once, without backoff or using up an attempt
+                rejected.add(address);
+                if (rejected.containsAll(publishedList)) {
+                    throw e;
+                }
+            } catch (ConnectException | WriteFailureException | TimeoutException |
                      ClosedChannelException e) {
                 if (attempt++ >= MAX_ATTEMPTS) {
                     throw e;

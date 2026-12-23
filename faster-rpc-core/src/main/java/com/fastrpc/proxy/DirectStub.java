@@ -3,7 +3,6 @@ package com.fastrpc.proxy;
 import com.fastrpc.circuitbreaker.CircuitBreaker;
 import com.fastrpc.circuitbreaker.CircuitBreakerStateMachine;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
-import com.fastrpc.exception.CallNotPermittedException;
 import com.fastrpc.exception.ConnectException;
 import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
@@ -66,7 +65,7 @@ public class DirectStub implements InvocationHandler {
         for (int attempt = 1; ;) {
             try {
                 return checkedSupplier.get();
-            } catch (ConnectException | WriteFailureException | TimeoutException | CallNotPermittedException |
+            } catch (ConnectException | WriteFailureException | TimeoutException |
                      ClosedChannelException e) {
                 if (attempt++ >= MAX_ATTEMPTS) {
                     throw e;
