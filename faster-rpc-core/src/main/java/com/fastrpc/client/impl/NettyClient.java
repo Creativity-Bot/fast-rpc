@@ -1,7 +1,7 @@
 package com.fastrpc.client.impl;
 
-import com.fastrpc.client.Client;
 import com.fastrpc.exception.ConnectException;
+import com.fastrpc.proxy.InFlight;
 import com.fastrpc.serializer.FastRPCSerializer;
 import com.fastrpc.service.handler.ClientHeartBeatHandler;
 import com.fastrpc.service.handler.ResultHandler;
@@ -13,113 +13,60 @@ import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.logging.LoggingHandler;
 import io.netty.handler.timeout.IdleStateHandler;
-import lombok.Data;
-import lombok.extern.slf4j.Slf4j;
+import io.netty.util.concurrent.DefaultThreadFactory;
+import io.netty.util.concurrent.EventExecutorGroup;
 
 import java.net.InetSocketAddress;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
-@Data
-@Slf4j
-public class NettyClient implements Client {
+/**
+ * Opens channels. All of them share one set of event loops.
+ */
+public final class NettyClient {
 
-    private String ip;
+    private static final int CONNECT_TIMEOUT_MILLIS = 100;
 
-    private int port;
+    // shared by every connection; daemon threads, so they never keep the JVM alive
+    private static final EventLoopGroup CLIENT_WORKER = new NioEventLoopGroup(0, new DefaultThreadFactory("frpc-client-io", true));
 
-    private Long readIdleTime;
+    private static final EventLoopGroup GROUP_HANDLER = new DefaultEventLoopGroup(0, new DefaultThreadFactory("frpc-client-handler", true));
 
-    private long writeIdleTime;
-
-    private TimeUnit timeUnit;
-
-    private final EventLoopGroup clientWorker;
-
-    private final EventLoopGroup groupHandler;
-
-    private static final Map<String, Channel> CLIENTS = new ConcurrentHashMap<>();
-
-    public static Channel get(String ip, int port) {
-        String key = ip + ":" + port;
-        return CLIENTS.computeIfAbsent(key, k -> {
-            NettyClient client = new NettyClient(ip, port);
-            Channel channel = null;
-            try {
-                channel = client.connect();
-            } catch (Exception e) {
-                throw new ConnectException(e);
-            }
-            return channel;
-        });
+    private NettyClient() {
     }
 
-
-    private NettyClient(String ip, int port){
-        this(ip, port, 15L, 10L, TimeUnit.SECONDS);
+    /**
+     * Runs short, non-blocking tasks after a delay.
+     */
+    public static EventExecutorGroup timer() {
+        return CLIENT_WORKER;
     }
 
-
-    private NettyClient(String ip, int port, Long readIdleTime, long writeIdleTime, TimeUnit timeUnit) {
-        this.ip = ip;
-        this.port = port;
-        this.readIdleTime = readIdleTime;
-        this.writeIdleTime = writeIdleTime;
-        this.timeUnit = timeUnit;
-        this.clientWorker = new NioEventLoopGroup(1);
-        this.groupHandler = new DefaultEventLoopGroup(1);
-    }
-
-    @Override
-    public Channel connect() throws Exception{
-        LoggingHandler loggingHandler = new LoggingHandler();
-        FastRPCSerializer fastRPCSerializer = new FastRPCSerializer();
-        ClientHeartBeatHandler clientHeartBeatHandler = new ClientHeartBeatHandler();
-        ProtocolValidator protocolValidator = new ProtocolValidator();
-        ResultHandler resultHandler = new ResultHandler();
-
-        Channel channel = null;
-        try {
-            Bootstrap bootstrap = new Bootstrap();
-            bootstrap.channel(NioSocketChannel.class);
-            bootstrap.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 100);
-            bootstrap.group(clientWorker);
-            bootstrap.handler(new ChannelInitializer<NioSocketChannel>() {
-                @Override
-                protected void initChannel(NioSocketChannel ch) throws Exception {
-                    ChannelPipeline pipeline = ch.pipeline();
-                    pipeline.addLast(new IdleStateHandler(15, 10, 0));
-                    pipeline.addLast(new LengthFieldBasedFrameDecoder(4*1024*1024, 11, 4, 0, 0));
-                    pipeline.addLast(loggingHandler);
-                    pipeline.addLast(groupHandler, fastRPCSerializer);
-                    pipeline.addLast(groupHandler, clientHeartBeatHandler);
-                    pipeline.addLast(groupHandler, protocolValidator);
-                    pipeline.addLast(groupHandler, resultHandler);
-                }
-            });
-            channel = bootstrap.connect(new InetSocketAddress(ip, port)).sync().channel();
-            channel.closeFuture().addListener(future -> {
-                if (future.isSuccess()) {
-                    CLIENTS.remove(ip + ":" + port);
-                    close();
-                }
-            });
-            Runtime.getRuntime().addShutdownHook(new Thread(this::close));
-        } catch (Exception e) {
-            log.error("client failed to init due to {}", e);
-            close();
-            throw e;
+    /**
+     * Starts connecting and returns without waiting.
+     */
+    public static ChannelFuture connect(InetSocketAddress address) {
+        if (address.isUnresolved()) {
+            // Netty would look it up on the event loop, which blocks the other connections
+            throw new ConnectException("cannot resolve host " + address.getHostString());
         }
-
-        return channel;
+        Bootstrap bootstrap = new Bootstrap();
+        bootstrap.channel(NioSocketChannel.class);
+        bootstrap.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, CONNECT_TIMEOUT_MILLIS);
+        bootstrap.group(CLIENT_WORKER);
+        bootstrap.handler(new ChannelInitializer<NioSocketChannel>() {
+            @Override
+            protected void initChannel(NioSocketChannel ch) {
+                // set before any call, because the heartbeat of an unused connection needs it too
+                ch.attr(InFlight.KEY).set(new InFlight());
+                ChannelPipeline pipeline = ch.pipeline();
+                pipeline.addLast(new IdleStateHandler(15, 10, 0));
+                pipeline.addLast(new LengthFieldBasedFrameDecoder(4*1024*1024, 11, 4, 0, 0));
+                pipeline.addLast(new LoggingHandler());
+                pipeline.addLast(GROUP_HANDLER, new FastRPCSerializer());
+                pipeline.addLast(GROUP_HANDLER, new ClientHeartBeatHandler());
+                pipeline.addLast(GROUP_HANDLER, new ProtocolValidator());
+                pipeline.addLast(GROUP_HANDLER, new ResultHandler());
+            }
+        });
+        return bootstrap.connect(address);
     }
-
-    @Override
-    public void close() {
-        clientWorker.shutdownGracefully();
-        groupHandler.shutdownGracefully();
-    }
-
-
 }

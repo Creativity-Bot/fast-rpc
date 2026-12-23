@@ -2,6 +2,7 @@ package com.fastrpc.circuitbreaker.config;
 
 import com.fastrpc.circuitbreaker.constant.StateTransition;
 import com.fastrpc.exception.ConnectException;
+import com.fastrpc.exception.SerializationException;
 import com.fastrpc.exception.TimeoutException;
 import com.fastrpc.exception.WriteFailureException;
 import lombok.Getter;
@@ -29,7 +30,8 @@ public class CircuitBreakerConfig {
                     || throwable instanceof WriteFailureException
                     || throwable instanceof TimeoutException
             || throwable instanceof ClosedChannelException;
-    private static final Predicate<Throwable> DEFAULT_IGNORE_EXCEPTION_PREDICATE = throwable -> false;
+    private static final Predicate<Throwable> DEFAULT_IGNORE_EXCEPTION_PREDICATE = throwable ->
+            throwable instanceof SerializationException;
 
     public enum SlidingWindowType {
         TIME_BASED, COUNT_BASED

@@ -5,22 +5,25 @@ Faster RPC is a small Java RPC framework. A call on a local interface is sent ov
 A client reaches a provider in one of two ways:
 
 - `direct://host:port` opens a connection to that address. On Kubernetes, a Service DNS name resolves to the Service ClusterIP.
-- `discovery://application-name` loads the address list for that application name and picks one with the load balancer.
+- `discovery://application-name` follows the address list published for that application name, and spreads the calls over the connected nodes.
 
 The example application is both a provider and a caller. It exposes `GET /hello` on Tomcat, then calls the same service through a direct client.
 
 ## What it does
 
 - Custom binary frames: magic number, version, message type, flags, and a length field.
-- One TCP connection per provider address, with many in-flight calls demultiplexed by `requestId`.
-- Hessian serialization of the request and the response.
-- JDK dynamic proxies. `DirectStub` is used for `direct://`. `DiscoverStub` is used for `discovery://`.
+- One TCP connection per client name and provider address, with many in-flight calls demultiplexed by `requestId`. All client connections share one set of event loops.
+- A client channel per client name, modelled on gRPC. An address resolver supplies the addresses, a load balancer keeps a connection to each of them, and a picker chooses a ready connection for each call. Calls read the current picker without a lock. All state changes run one at a time in a `SyncContext`.
+- A connection state machine per address: `IDLE`, `CONNECTING`, `READY`, `TRANSIENT_FAILURE`, `SHUTDOWN`. A lost connection is reopened in the background, with a backoff of about 200 ms that doubles up to 3 seconds. A connection that closes within a second of opening also backs off. A call that finds nothing ready waits for a connection for up to 3 seconds, and at most 1000 calls wait at a time. When every address is in backoff, the attempt fails at once with `ConnectException`.
+- Nodes that join receive calls once they are connected. Nodes that leave get no new calls, and their connection closes after 5 seconds, so that calls in flight can finish. An empty address list is ignored while nodes are known.
+- Hessian serialization of the request and the response. The request is encoded on the calling thread.
+- JDK dynamic proxies. `RpcStub` encodes the request, picks a connection, and retries, for both kinds of address.
 - `@FrpcClient("name")` injects the proxy configured by `fastrpc.clients.<name>.address`. `@FrpcService` exports an implementation.
-- ZooKeeper registration and discovery, both keyed by `fastrpc.server.name`. Registration writes `/frpc/{name}/address`. Discovery reads `/frpc/{name}/addresses`. Those two suffixes differ, so a discovery client does not see addresses registered by `ZKRegistry`. The registry and discovery beans are created only when their address properties are set. A process can supply its own `Registry` bean instead.
-- Round-robin load balancing. The load-balancer bean is created when `fastrpc.load-balance` is set. Discovery clients use it. Direct clients do not.
+- ZooKeeper registration and discovery, both keyed by `fastrpc.server.name`, under `/frpc/{name}/address`. A client may start before the first provider has registered. The registry and discovery beans are created only when their address properties are set. A process can supply its own `Registry` or `ServiceDiscovery` bean instead.
+- Round-robin load balancing over the ready connections. It is the default. A process can supply its own `LoadBalancer.Factory` bean.
 - Client timeout of 3 seconds. On timeout the client sends a cancel flag, and the server interrupts the in-flight business task.
-- Each call is attempted 3 times. After the first failure the client waits 1 second. After the second it waits 2 seconds. The third failure is thrown. This covers connection failure, write failure, and timeout. A direct client throws a circuit-breaker rejection immediately, without retrying. A discovery client does not count a rejection as an attempt. It records the rejected address and selects another one. The attempt counter stays unchanged, so a string of rejections is not limited to 3. When the breakers of all published addresses have rejected the call, `CallNotPermittedException` is thrown. Business exceptions are returned as-is and are not retried.
-- A client-side circuit breaker. `DirectStub` creates one breaker named by the host, so two ports on that host share it. `DiscoverStub` creates one breaker per `ip:port`. While closed, the window is time-based. The failure rate is evaluated after the configured minimum number of calls. Connection failure, write failure, and timeout count as failures. A business exception counts as a success. An open breaker stays open for the configured wait, then allows a limited number of calls in half-open.
+- Each call is attempted 3 times, and the third failure is thrown. This covers connection failure, write failure, a connection closed during the call, and timeout. After a failed attempt the client moves to a ready node that has not failed yet without waiting. When there is none, it backs off (1 second, then 2) and tries all of them again. A request that cannot be serialized fails at once with `SerializationException`: it is not retried and the circuit breaker ignores it. Business exceptions are returned as-is and are not retried.
+- A client-side circuit breaker per client name and address. The picker skips a node whose breaker is open. When the breakers of all ready nodes are open, the call fails at once with `CallNotPermittedException`. While closed, the window is time-based. The failure rate is evaluated after the configured minimum number of calls. Write failure, a connection closed during the call, and timeout count as failures. A failed connection attempt does not count, because the connection state already covers it. A business exception counts as a success. An open breaker stays open for the configured wait, then allows a limited number of calls in half-open.
 - Idle detection and ping/pong heartbeats.
 - A bounded business thread pool, separate from Netty I/O threads. A full queue rejects the call.
 - A per-service token bucket on the provider.
@@ -29,7 +32,7 @@ The example application is both a provider and a caller. It exposes `GET /hello`
 
 Not included yet, and reasonable to add later:
 
-- More than one connection per address, and a shared event-loop group.
+- More than one connection per address.
 - An asynchronous or streaming API.
 - An IDL and a cross-language codec such as Protobuf.
 - TLS and authentication.
@@ -104,7 +107,7 @@ public class HelloServiceImpl implements HelloService {
 }
 ```
 
-Call it from another bean. The annotation value is the client name in configuration, not the Java interface name. The injected proxy is cached by the interface name alone. Two fields of the same interface reuse the first proxy, even when their `@FrpcClient` names differ. Two different interfaces get two proxies, because each proxy implements one interface.
+Call it from another bean. The annotation value is the client name in configuration, not the Java interface name. The injected proxy is cached by the client name and the interface together. Two fields with the same name and interface share one proxy. Different interfaces under one client name share its connections and circuit breakers. The same interface under two client names gets two proxies, each with its own address and connections.
 
 ```java
 public class HelloConsumer {
@@ -124,7 +127,7 @@ fastrpc:
       address: direct://127.0.0.1:9527
 ```
 
-Discovery. The name after `discovery://` is the provider's `fastrpc.server.name`. The provider must set `fastrpc.registry.address`, and the caller must set `fastrpc.discovery.address` to the same ZooKeeper cluster. `ZKRegistry` and `ZkDiscovery` currently use different path suffixes, `/address` and `/addresses`, so this configuration does not connect them until those paths match.
+Discovery. The name after `discovery://` is the provider's `fastrpc.server.name`. The provider must set `fastrpc.registry.address`, and the caller must set `fastrpc.discovery.address` to the same ZooKeeper cluster. The client subscribes when the bean is injected, so an unreachable ZooKeeper fails the startup.
 
 ```yaml
 fastrpc:
@@ -145,7 +148,7 @@ The caller and the provider must load the same interface class. The request carr
 | `fastrpc.clients.<name>.address` | none | `direct://host:port` or `discovery://application-name` |
 | `fastrpc.registry.address` | unset | ZooKeeper connect string. The registry bean is created only when this is set |
 | `fastrpc.discovery.address` | unset | ZooKeeper connect string used by discovery clients |
-| `fastrpc.load-balance` | unset | `round-robin`. The load-balancer bean is created only when this is set |
+| `fastrpc.load-balance` | `round-robin` | The only supported value. Any other value fails the startup |
 | `fastrpc.server.enabled` | `false` | Bind the Netty server and register the application |
 | `fastrpc.server.name` | none | Application name stored in the registry and used by `discovery://` |
 | `fastrpc.server.ip` | `localhost` | Address written to the registry and bound by the server |

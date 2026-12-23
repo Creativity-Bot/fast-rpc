@@ -2,13 +2,17 @@ package com.fastrpc.autoconfigure;
 
 import com.fastrpc.annotation.FrpcClient;
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.client.ClientChannel;
+import com.fastrpc.discovery.AddressResolver;
 import com.fastrpc.discovery.ServiceDiscovery;
+import com.fastrpc.discovery.impl.DirectAddressResolver;
+import com.fastrpc.discovery.impl.DiscoveryAddressResolver;
 import com.fastrpc.loadbalancer.LoadBalancer;
-import com.fastrpc.proxy.DirectStub;
-import com.fastrpc.proxy.DiscoverStub;
+import com.fastrpc.proxy.RpcStub;
 import com.fastrpc.transport.Transport;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.BeanCreationException;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.util.ClassUtils;
 import org.springframework.util.ReflectionUtils;
@@ -17,23 +21,24 @@ import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
 
-public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
+public class FrpcClientBeanPostProcessor implements BeanPostProcessor, DisposableBean {
 
     private static final String DIRECT_SCHEME = "direct://";
     private static final String DISCOVERY_SCHEME = "discovery://";
 
     private final ServiceDiscovery discovery;
     private final Transport transport;
-    private final LoadBalancer loadBalancer;
+    private final LoadBalancer.Factory loadBalancerFactory;
     private final CircuitBreakerConfig circuitBreakerConfig;
+    private final Map<String, ClientChannel> channels = new HashMap<>();
     private final Map<String, Object> jdkProxyMap = new HashMap<>();
     private final FrpcProperties properties;
 
-    public FrpcClientBeanPostProcessor(Transport transport, ServiceDiscovery discovery, LoadBalancer loadBalancer,
+    public FrpcClientBeanPostProcessor(Transport transport, ServiceDiscovery discovery, LoadBalancer.Factory loadBalancerFactory,
                                        CircuitBreakerConfig circuitBreakerConfig, FrpcProperties properties) {
         this.transport = transport;
         this.discovery = discovery;
-        this.loadBalancer = loadBalancer;
+        this.loadBalancerFactory = loadBalancerFactory;
         this.circuitBreakerConfig = circuitBreakerConfig;
         this.properties = properties;
     }
@@ -56,26 +61,20 @@ public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
                     throw new BeanCreationException(beanName, "missing fastrpc.clients." + frpcClient.value() + ".address");
                 }
 
-                String interfaceName = fieldType.getName();
+                // the same interface may be used by several clients with different addresses
+                String proxyKey = frpcClient.value() + "#" + fieldType.getName();
 
-                Object proxy = jdkProxyMap.computeIfAbsent(interfaceName, (k) -> {
-                    Object p = null;
-                    if (client.getAddress().regionMatches(true, 0, DIRECT_SCHEME, 0, DIRECT_SCHEME.length())) {
-                        String endpoint = client.getAddress().substring(DIRECT_SCHEME.length());
-                        int portSeparator = endpoint.lastIndexOf(':');
-                        if (portSeparator <= 0 || portSeparator == endpoint.length() - 1) {
-                            throw new BeanCreationException(beanName, "address requires host:port");
-                        }
-                        String host = endpoint.substring(0, portSeparator);
-                        int port = Integer.parseInt(endpoint.substring(portSeparator + 1));
-                        p = new DirectStub(fieldType, host, port, transport, circuitBreakerConfig).createProxy();
-                    } else if (client.getAddress().regionMatches(true, 0, DISCOVERY_SCHEME, 0, DISCOVERY_SCHEME.length())) {
-                        String serviceName = client.getAddress().substring(DISCOVERY_SCHEME.length());
-                        discovery.subscribeService(serviceName);
-                        p = new DiscoverStub(fieldType, serviceName, loadBalancer, discovery, transport, circuitBreakerConfig).createProxy();
+                Object proxy = jdkProxyMap.get(proxyKey);
+                if (proxy == null) {
+                    // the interfaces of one client share its connections
+                    ClientChannel channel = channels.get(frpcClient.value());
+                    if (channel == null) {
+                        channel = createChannel(beanName, frpcClient.value(), client.getAddress());
+                        channels.put(frpcClient.value(), channel);
                     }
-                    return p;
-                });
+                    proxy = new RpcStub(fieldType, channel).createProxy();
+                    jdkProxyMap.put(proxyKey, proxy);
+                }
 
                 ReflectionUtils.makeAccessible(field);
                 try {
@@ -87,5 +86,38 @@ public class FrpcClientBeanPostProcessor implements BeanPostProcessor {
             type = type.getSuperclass();
         }
         return bean;
+    }
+
+    private ClientChannel createChannel(String beanName, String clientName, String address) {
+        if (address.regionMatches(true, 0, DIRECT_SCHEME, 0, DIRECT_SCHEME.length())) {
+            String endpoint = address.substring(DIRECT_SCHEME.length());
+            int portSeparator = endpoint.lastIndexOf(':');
+            if (portSeparator <= 0 || portSeparator == endpoint.length() - 1) {
+                throw new BeanCreationException(beanName, "address requires host:port");
+            }
+            String host = endpoint.substring(0, portSeparator);
+            int port = Integer.parseInt(endpoint.substring(portSeparator + 1));
+            return createChannel(clientName, new DirectAddressResolver(host, port));
+        }
+        if (address.regionMatches(true, 0, DISCOVERY_SCHEME, 0, DISCOVERY_SCHEME.length())) {
+            if (discovery == null) {
+                throw new BeanCreationException(beanName, address + " requires fastrpc.discovery.address");
+            }
+            String serviceName = address.substring(DISCOVERY_SCHEME.length());
+            ClientChannel channel = createChannel(clientName, new DiscoveryAddressResolver(discovery, serviceName));
+            // subscribe now, so that an unreachable registry fails the startup and not the first call
+            channel.start();
+            return channel;
+        }
+        throw new BeanCreationException(beanName, "unsupported address: " + address);
+    }
+
+    private ClientChannel createChannel(String clientName, AddressResolver resolver) {
+        return new ClientChannel(clientName, resolver, loadBalancerFactory, transport, circuitBreakerConfig);
+    }
+
+    @Override
+    public void destroy() {
+        channels.values().forEach(ClientChannel::close);
     }
 }

@@ -61,12 +61,11 @@ public class FrpcAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    @ConditionalOnProperty(prefix = "fastrpc", name = "load-balance")
-    public LoadBalancer loadBalancer(FrpcProperties properties) {
+    public LoadBalancer.Factory loadBalancerFactory(FrpcProperties properties) {
         String loadBalance = properties.getLoadBalance();
         switch (loadBalance) {
             case "round-robin":
-                return new RoundRobinLoadBalancer();
+                return RoundRobinLoadBalancer::new;
             default:
                 throw new IllegalStateException("Unsupported load balancer: " + properties.getLoadBalance());
         }
@@ -93,11 +92,11 @@ public class FrpcAutoConfiguration {
     @ConditionalOnMissingBean
     public FrpcClientBeanPostProcessor frpcClientBeanPostProcessor(Transport transport,
                                                                    ObjectProvider<ServiceDiscovery> discovery,
-                                                                   ObjectProvider<LoadBalancer> loadBalancer,
+                                                                   LoadBalancer.Factory loadBalancerFactory,
                                                                    CircuitBreakerConfig circuitBreakerConfig,
                                                                    FrpcProperties properties) {
         return new FrpcClientBeanPostProcessor(transport, discovery.getIfAvailable(),
-                loadBalancer.getIfAvailable(), circuitBreakerConfig, properties);
+                loadBalancerFactory, circuitBreakerConfig, properties);
     }
 
     @Bean

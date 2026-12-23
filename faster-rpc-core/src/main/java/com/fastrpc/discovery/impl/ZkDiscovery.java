@@ -9,12 +9,12 @@ import org.apache.curator.framework.recipes.cache.CuratorCache;
 import org.apache.curator.framework.recipes.cache.CuratorCacheListener;
 import org.apache.curator.framework.recipes.cache.PathChildrenCacheEvent;
 import org.apache.curator.retry.ExponentialBackoffRetry;
+import org.apache.zookeeper.KeeperException;
 
 import java.net.InetSocketAddress;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -27,21 +27,17 @@ public class ZkDiscovery implements ServiceDiscovery {
 
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
-    private final Map<String, List<InetSocketAddress>> map;
-
     public ZkDiscovery(String zkServerAddress) {
         this.client = CuratorFrameworkFactory.newClient(zkServerAddress, 1000*60, 1000*15, new ExponentialBackoffRetry(1000, 3, 3000));
-        this.map = new ConcurrentHashMap<>();
         this.client.start();
     }
 
     @Override
-    public void subscribeService(String serviceName) {
+    public void subscribeService(String serviceName, Consumer<List<InetSocketAddress>> listener) {
         String serviceFullPath = servicePath(serviceName);
 
         try {
-            List<String> newNodes = client.getChildren().forPath(serviceFullPath);
-            map.put(serviceName, List.copyOf(mapPathToSocketAddr(newNodes)));
+            listener.accept(readAddresses(serviceFullPath));
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
@@ -56,9 +52,8 @@ public class ZkDiscovery implements ServiceDiscovery {
                             || type == PathChildrenCacheEvent.Type.CHILD_UPDATED
                             || type == PathChildrenCacheEvent.Type.INITIALIZED) {
                         try {
-                            List<String> newNodes = client.getChildren().forPath(serviceFullPath);
-                            map.put(serviceName, List.copyOf(mapPathToSocketAddr(newNodes)));
-                        } catch (RuntimeException e) {
+                            listener.accept(readAddresses(serviceFullPath));
+                        } catch (Exception e) {
                             log.error("service watch update failed", e);
                         }
                     }
@@ -67,11 +62,14 @@ public class ZkDiscovery implements ServiceDiscovery {
         curatorCache.start();
     }
 
-    @Override
-    public List<InetSocketAddress> getAddresses(String serviceName) {
-        return map.get(serviceName);
+    private List<InetSocketAddress> readAddresses(String serviceFullPath) throws Exception {
+        try {
+            return mapPathToSocketAddr(client.getChildren().forPath(serviceFullPath));
+        } catch (KeeperException.NoNodeException e) {
+            // no provider has registered yet
+            return List.of();
+        }
     }
-
 
     @Override
     public void shutdown() {

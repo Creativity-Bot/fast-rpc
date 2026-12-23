@@ -283,6 +283,11 @@ public class CircuitBreakerStateMachine implements CircuitBreaker {
     }
 
     @Override
+    public boolean tryAcquirePermission() {
+        return stateReference.get().tryAcquirePermission();
+    }
+
+    @Override
     public void acquirePermission() {
         try {
             stateReference.get().acquirePermission();

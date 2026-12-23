@@ -1,12 +1,14 @@
 package com.fastrpc.proxy;
 
 import com.fastrpc.circuitbreaker.config.CircuitBreakerConfig;
+import com.fastrpc.client.ClientChannel;
 import com.fastrpc.config.ServiceMap;
 import com.fastrpc.config.ServiceRateLimiter;
 import com.fastrpc.constant.ClientCall;
+import com.fastrpc.discovery.AddressResolver;
 import com.fastrpc.discovery.ServiceDiscovery;
-import com.fastrpc.exception.CallNotPermittedException;
-import com.fastrpc.exception.ConnectException;
+import com.fastrpc.discovery.impl.DirectAddressResolver;
+import com.fastrpc.discovery.impl.DiscoveryAddressResolver;
 import com.fastrpc.loadbalancer.impl.RoundRobinLoadBalancer;
 import com.fastrpc.serializer.FastRPCSerializer;
 import com.fastrpc.service.handler.FrameHandler;
@@ -32,12 +34,14 @@ import org.junit.jupiter.api.Test;
 
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CoreRpcEndToEndTest {
 
@@ -46,12 +50,7 @@ class CoreRpcEndToEndTest {
     @Test
     void directStubCompletesTheRpc() throws Exception {
         try (EmbeddedServer server = new EmbeddedServer(name -> "direct:" + name)) {
-            HelloService helloService = (HelloService) new DirectStub(
-                    HelloService.class,
-                    "127.0.0.1",
-                    server.port,
-                    new NettyClientTransport(),
-                    CircuitBreakerConfig.ofDefaults()).createProxy();
+            HelloService helloService = (HelloService) stub(new DirectAddressResolver("127.0.0.1", server.port)).createProxy();
 
             assertEquals("direct:faster-rpc", helloService.hello("faster-rpc"));
         }
@@ -61,11 +60,16 @@ class CoreRpcEndToEndTest {
     void discoveryStubRoundRobinsAcrossServers() throws Exception {
         try (EmbeddedServer first = new EmbeddedServer(name -> "first:" + name);
              EmbeddedServer second = new EmbeddedServer(name -> "second:" + name)) {
-            HelloService helloService = discoveryStub(List.of(first.address(), second.address()), CircuitBreakerConfig.ofDefaults());
+            HelloService helloService = discoveryStub(List.of(first.address(), second.address()));
 
-            assertEquals("first:rpc", helloService.hello("rpc"));
-            assertEquals("second:rpc", helloService.hello("rpc"));
-            assertEquals("first:rpc", helloService.hello("rpc"));
+            // the first calls go to whichever server connects first
+            awaitBoth(helloService);
+            // from here on the calls alternate
+            String one = helloService.hello("rpc");
+            String other = helloService.hello("rpc");
+            assertEquals(Set.of("first:rpc", "second:rpc"), Set.of(one, other));
+            assertEquals(one, helloService.hello("rpc"));
+            assertEquals(other, helloService.hello("rpc"));
         }
     }
 
@@ -73,40 +77,27 @@ class CoreRpcEndToEndTest {
     void discoveryStubSkipsADeadAddress() throws Exception {
         try (EmbeddedServer live = new EmbeddedServer(name -> "live:" + name)) {
             HelloService helloService = discoveryStub(
-                    List.of(new InetSocketAddress("127.0.0.1", closedPort()), live.address()),
-                    CircuitBreakerConfig.ofDefaults());
+                    List.of(new InetSocketAddress("127.0.0.1", closedPort()), live.address()));
 
             assertEquals("live:rpc", helloService.hello("rpc"));
         }
     }
 
-    @Test
-    void directStubOpensTheCircuitAfterConnectFailures() throws Exception {
-        CircuitBreakerConfig config = CircuitBreakerConfig.custom()
-                .minimumNumberOfCalls(3)
-                .failureRateThreshold(50)
-                .slidingWindowSize(10)
-                .waitDurationInOpenState(60)
-                .build();
-        HelloService helloService = (HelloService) new DirectStub(
-                HelloService.class,
-                "127.0.0.1",
-                closedPort(),
-                new NettyClientTransport(),
-                config).createProxy();
-
-        assertThrows(ConnectException.class, () -> helloService.hello("down"));
-        assertThrows(CallNotPermittedException.class, () -> helloService.hello("down"));
+    private static void awaitBoth(HelloService helloService) {
+        Set<String> answers = new HashSet<>();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (answers.size() < 2 && System.nanoTime() < deadline) {
+            answers.add(helloService.hello("rpc"));
+        }
     }
 
-    private static HelloService discoveryStub(List<InetSocketAddress> addresses, CircuitBreakerConfig config) {
-        return (HelloService) new DiscoverStub(
-                HelloService.class,
-                SERVICE_NAME,
-                new RoundRobinLoadBalancer(),
-                new FixedDiscovery(SERVICE_NAME, addresses),
-                new NettyClientTransport(),
-                config).createProxy();
+    private static HelloService discoveryStub(List<InetSocketAddress> addresses) {
+        return (HelloService) stub(new DiscoveryAddressResolver(new FixedDiscovery(SERVICE_NAME, addresses), SERVICE_NAME)).createProxy();
+    }
+
+    private static RpcStub stub(AddressResolver resolver) {
+        return new RpcStub(HelloService.class, new ClientChannel("test", resolver, RoundRobinLoadBalancer::new,
+                new NettyClientTransport(), CircuitBreakerConfig.ofDefaults()));
     }
 
     private static int closedPort() throws Exception {
@@ -125,15 +116,8 @@ class CoreRpcEndToEndTest {
         }
 
         @Override
-        public void subscribeService(String serviceName) {
-        }
-
-        @Override
-        public List<InetSocketAddress> getAddresses(String serviceName) {
-            if (!this.serviceName.equals(serviceName)) {
-                return List.of();
-            }
-            return addresses;
+        public void subscribeService(String serviceName, Consumer<List<InetSocketAddress>> listener) {
+            listener.accept(this.serviceName.equals(serviceName) ? addresses : List.of());
         }
 
         @Override

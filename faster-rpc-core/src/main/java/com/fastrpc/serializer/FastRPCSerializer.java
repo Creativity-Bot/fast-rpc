@@ -2,6 +2,7 @@ package com.fastrpc.serializer;
 
 import com.fastrpc.codec.Codec;
 import com.fastrpc.codec.impl.HessianCodec;
+import com.fastrpc.protocol.EncodedFrame;
 import com.fastrpc.protocol.Frame;
 import com.fastrpc.protocol.Packet;
 import io.netty.buffer.ByteBuf;
@@ -40,7 +41,9 @@ public class FastRPCSerializer extends MessageToMessageCodec<ByteBuf, Packet> {
             buffer.writeByte(msg.getFlags());
             buffer.writeInt(msg.getRequestId());
             if(msg.getFrame() != null){
-                byte[] bytes = codec.encode(msg.getFrame());
+                byte[] bytes = msg.getFrame() instanceof EncodedFrame encoded
+                        ? encoded.bytes()
+                        : codec.encode(msg.getFrame());
                 buffer.writeInt(bytes.length);
                 buffer.writeBytes(bytes);
             }else{
